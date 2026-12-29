@@ -24,6 +24,7 @@
 | `docs/connect-your-ai.md` | 내 AI 연결하기 |
 | `docs/owner-setup.md` | 저장소 주인이 한 번 하는 일 |
 | `docs/team-tools.md` | GitHub, Notion, Discord를 쓰는 법 |
+| `docs/assets/` | 로고 이미지 |
 | `.github/` | 이슈와 PR 양식, 라벨 목록, Notion 작업일지 워크플로 |
 | `scripts/admin/` | 라벨과 main 규칙을 거는 스크립트 |
 

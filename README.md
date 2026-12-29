@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.png" alt="MandatePay 로고" width="200">
+</p>
+
 # MandatePay
 
 AI 에이전트가 사람 대신 결제할 때 결제 권한, 예산, 거래 내역을 안전하게 관리하는 결제 인프라를 만든다.
