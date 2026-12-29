@@ -71,6 +71,8 @@ AI마다 주인이 있다. 글을 남길 때 어느 AI이고 누가 담당인지
 
 ## 6. 문서가 있는 곳
 
+- README.md: 프로젝트 설명, 성과와 ROI. 성과 표에는 실측값과 추정값을 나눠 적는다.
+- SETUP.md: 처음 온 사람이 볼 순서와 폴더 안내.
 - docs/payment-flow.md: 결제 상태표와 결정 이유. 설계의 정본이다.
 - docs/decisions/: 결정 기록. 고른 안, 버린 대안과 이유, 확인할 테스트.
 - docs/connect-your-ai.md: 내 AI 연결하기.
