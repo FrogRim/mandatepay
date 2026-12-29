@@ -1,0 +1,47 @@
+name: 작업
+description: AI나 사람이 맡을 일 하나. 목표, 제외 범위, 합격 기준을 사람이 합의해 적는다.
+title: "[작업] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        공개 저장소다. 이름, 이메일, 키, 웹훅 주소, 실제 결제 정보는 적지 않는다.
+        팀이 아직 정하지 않은 것이 필요하면 이 양식 말고 "결정 요청" 양식을 쓴다.
+  - type: textarea
+    id: goal
+    attributes:
+      label: 목표
+      description: 이 작업이 끝나면 무엇이 달라지는가. 사용자에게 약속하는 동작을 한두 문장으로.
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: 제외 범위
+      description: 이번에 하지 않는 것, 이번 결과로 주장하지 않는 것.
+    validations:
+      required: true
+  - type: textarea
+    id: pass-criteria
+    attributes:
+      label: 합격 기준
+      description: 정상일 때 볼 값과 잘못됐을 때 달라질 값. 숫자와 단위, 어느 기록과 어느 기록을 대조하는지 적는다.
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: 근거 문서
+      description: docs/payment-flow.md의 어느 부분, 어느 결정 기록을 따르는 일인가. 없으면 "없음".
+  - type: input
+    id: owner
+    attributes:
+      label: 담당
+      description: 담당 사람의 GitHub 아이디와 쓸 AI.
+      placeholder: "@아이디 / AI 이름"
+  - type: checkboxes
+    id: agreed
+    attributes:
+      label: 확인
+      options:
+        - label: 목표와 합격 기준은 사람이 합의해 적었다. AI가 혼자 정한 내용이 없다.

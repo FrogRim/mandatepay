@@ -1,0 +1,13 @@
+# 비밀값은 올리지 않는다
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# 각자 AI의 개인 설정
+CLAUDE.local.md
+
+# 운영체제가 만드는 파일
+.DS_Store
+Thumbs.db

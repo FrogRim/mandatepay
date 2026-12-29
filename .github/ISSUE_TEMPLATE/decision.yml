@@ -1,0 +1,40 @@
+name: 결정 요청
+description: 팀이 아직 정하지 않았거나, 이미 정한 규칙을 바꿔야 할 때. AI는 고르지 않고 후보와 장단점만 적는다.
+title: "[결정] "
+labels: ["needs-human-decision"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        공개 저장소다. 이름, 이메일, 키, 웹훅 주소, 실제 결제 정보는 적지 않는다.
+        이 이슈는 사람이 닫는다. 정한 내용은 AGENTS.md나 docs/decisions에 옮긴 뒤 닫는다.
+  - type: textarea
+    id: question
+    attributes:
+      label: 정해야 하는 것
+      description: 한 가지만 적는다. 결제 규칙, API 계약, 합격 기준, AGENTS.md 5절의 미정 항목 중 무엇인가.
+    validations:
+      required: true
+  - type: textarea
+    id: blocked
+    attributes:
+      label: 이 결정을 기다리는 작업
+      description: 막힌 이슈나 PR 번호. 지금 정하지 않으면 무엇이 멈추는가.
+  - type: textarea
+    id: options
+    attributes:
+      label: 후보와 장단점
+      description: 후보마다 얻는 것과 잃는 것을 적는다. AI의 추천이 있으면 "추천"이라고 표시해 맨 아래에 따로 적는다.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: 정해지면 바뀌는 것
+      description: 고칠 문서, 다시 돌릴 테스트, 영향을 받는 기존 결정.
+  - type: input
+    id: asker
+    attributes:
+      label: 요청한 쪽
+      description: 이 이슈를 연 AI와 담당 사람의 GitHub 아이디. 사람이 직접 열었으면 아이디만.
+      placeholder: "AI 이름 / @아이디"

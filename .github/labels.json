@@ -1,0 +1,15 @@
+[
+  { "name": "design", "color": "1d76db", "description": "설계 문서, 결제 흐름, 결정 기록" },
+  { "name": "implementation", "color": "0e8a16", "description": "제품 코드" },
+  { "name": "verification", "color": "5319e7", "description": "테스트, 반례 재현, 대조 검사" },
+  { "name": "infra", "color": "006b75", "description": "배포, 자동 검사, 클라우드, 모니터링" },
+  { "name": "needs-human-decision", "color": "d93f0b", "description": "사람이 정해야 한다. AI는 후보와 장단점만 적는다" },
+  { "name": "blocked", "color": "b60205", "description": "다른 작업이나 결정을 기다린다" },
+  { "name": "portfolio", "color": "fbca04", "description": "포트폴리오 사례 후보. Notion 초안으로 옮길 PR" },
+  { "name": "area:authorization", "color": "c5def5", "description": "위임, 권한, 승인" },
+  { "name": "area:budget", "color": "c5def5", "description": "예산 선점, 동시 사용" },
+  { "name": "area:idempotency", "color": "c5def5", "description": "중복 결제 방지, 같은 요청 재시도" },
+  { "name": "area:ledger", "color": "c5def5", "description": "원장, 대조" },
+  { "name": "area:recovery", "color": "c5def5", "description": "장애 복구, 결과 미확정 처리" },
+  { "name": "area:mock-pg", "color": "c5def5", "description": "모의 결제사" }
+]
