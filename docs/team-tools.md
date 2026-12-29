@@ -54,7 +54,7 @@ GitHub 알림 연결 순서는 `docs/owner-setup.md` 5절에 있다. 웹훅 주�
 | GitHub 링크 | URL | GitHub 원문. 이슈나 PR |
 | 포트폴리오 후보 | 체크 | 대표 사례로 쓸 만한가 |
 
-이슈와 PR이 열리면 GitHub Actions가 제목, 날짜, 종류, GitHub 링크를 채운 줄을 자동으로 추가한다. 켜는 순서와 줄이 생기는 조건은 `docs/owner-setup.md` 7절에 있다.
+이슈와 PR이 열리면 GitHub Actions가 줄을 자동으로 추가한다. 제목, 날짜, 종류, GitHub 링크를 채우고, 이슈나 PR의 본문을 줄 안에 옮기고, 컴퓨터 아이콘을 단다. 켜는 순서와 줄이 생기는 조건은 `docs/owner-setup.md` 7절에 있다.
 
 **포트폴리오 초안**
 
