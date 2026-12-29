@@ -8,6 +8,10 @@
 # 각자 AI의 개인 설정
 CLAUDE.local.md
 
+# 검사 스크립트를 돌리면 생기는 파일
+__pycache__/
+*.pyc
+
 # 운영체제가 만드는 파일
 .DS_Store
 Thumbs.db

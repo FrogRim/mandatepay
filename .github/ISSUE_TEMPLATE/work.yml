@@ -1,5 +1,5 @@
 name: 작업
-description: AI나 사람이 맡을 일 하나. 목표, 제외 범위, 합격 기준을 사람이 합의해 적는다.
+description: AI나 사람이 맡을 일 하나. 목표, 제외 범위, 합격 기준, 바꿀 파일 범위, 남길 증거를 사람이 합의해 적는다.
 title: "[작업] "
 body:
   - type: markdown
@@ -7,6 +7,7 @@ body:
       value: |
         공개 저장소다. 이름, 이메일, 키, 웹훅 주소, 실제 결제 정보는 적지 않는다.
         팀이 아직 정하지 않은 것이 필요하면 이 양식 말고 "결정 요청" 양식을 쓴다.
+        이슈 하나는 담당 한 명, 다른 이슈와 겹치지 않는 파일, 이 이슈만으로 남길 증거, 하루 안에 끝낼 크기다. 넘치면 이슈를 나눈다.
   - type: textarea
     id: goal
     attributes:
@@ -29,6 +30,20 @@ body:
     validations:
       required: true
   - type: textarea
+    id: file-scope
+    attributes:
+      label: 바꿀 파일 범위
+      description: 이 작업에서 바꿀 파일이나 폴더. 다른 열린 이슈와 겹치지 않게 적는다. 여기에 없는 파일은 바꾸지 않고 이슈로 남긴다.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 남길 증거
+      description: 합격 기준을 무엇으로 보여 줄 것인가. 재현 로그, 전후 수치, 대조할 행 수 가운데 이 작업에 맞는 것을 적는다. 돌릴 코드가 없는 문서 작업이면 따라가 볼 사건 순서를 적는다.
+    validations:
+      required: true
+  - type: textarea
     id: references
     attributes:
       label: 근거 문서
@@ -45,3 +60,4 @@ body:
       label: 확인
       options:
         - label: 목표와 합격 기준은 사람이 합의해 적었다. AI가 혼자 정한 내용이 없다.
+        - label: 담당이 한 명이고 하루 안에 끝낼 크기다. 넘치는 일은 이슈를 나눴다.
