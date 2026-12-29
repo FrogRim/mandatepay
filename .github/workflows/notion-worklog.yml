@@ -1,11 +1,12 @@
 # 이슈와 PR이 새로 열리면 Notion 작업일지에 한 줄을 추가한다.
+# 줄 안(페이지 본문)에는 이슈나 PR의 본문을 옮기고, 줄 아이콘을 단다.
 #
 # 저장소 비밀값 두 개가 있어야 움직인다 (Settings → Secrets and variables → Actions).
 #   NOTION_TOKEN        Notion 연결의 API 토큰
 #   NOTION_DATABASE_ID  작업일지 데이터베이스의 ID (32자리)
 # 둘 중 하나라도 없으면 아무것도 하지 않고 끝난다. 켜는 순서는 docs/owner-setup.md 7절에 있다.
 #
-# 이슈와 PR의 제목은 누구나 쓸 수 있는 글이다. 그래서 셸 명령에 끼워 넣지 않고,
+# 이슈와 PR의 제목과 본문은 누구나 쓸 수 있는 글이다. 그래서 셸 명령에 끼워 넣지 않고,
 # 이벤트 파일에서 jq로만 읽어 JSON으로 옮긴다. 로그에도 찍지 않는다.
 
 name: Notion 작업일지
@@ -32,6 +33,10 @@ jobs:
       PROP_LINK: GitHub 링크
       KIND_ISSUE: 이슈
       KIND_PR: 변경
+      # 줄 제목 옆에 붙는 아이콘. 비우면 달지 않는다.
+      ROW_ICON: "💻"
+      # 본문을 이 글자 수까지만 옮긴다.
+      BODY_LIMIT: "20000"
       # 날짜 칸에 적을 날짜의 기준 시간대
       LOG_TZ: Asia/Seoul
     steps:
@@ -71,26 +76,36 @@ jobs:
           if [ -n "$node" ]; then
             created="$(jq -r --arg n "$node" '.[$n].created_at // ""' "$event")"
             day="$(TZ="$LOG_TZ" date -d "${created:-now}" +%F)"
+            # 본문은 Markdown 그대로 Notion에 넘긴다. HTML 주석은 빼고, 너무 길면 자른다.
             jq --arg n "$node" --arg label "$label" --arg kind "$kind" --arg day "$day" \
-               --arg pt "$PROP_TITLE" --arg pd "$PROP_DATE" --arg pk "$PROP_KIND" --arg pl "$PROP_LINK" '
+               --arg pt "$PROP_TITLE" --arg pd "$PROP_DATE" --arg pk "$PROP_KIND" --arg pl "$PROP_LINK" \
+               --arg icon "$ROW_ICON" --argjson limit "$BODY_LIMIT" '
               .[$n] as $x
+              | (($x.body // "") | gsub("<!--[\\s\\S]*?-->"; "") | sub("^\\s+"; "") | sub("\\s+$"; "")) as $raw
+              | (if ($raw | length) > $limit
+                 then $raw[0:$limit] + "\n\n(뒤는 잘렸습니다. 전체는 GitHub 링크에 있습니다.)"
+                 else $raw end) as $body
               | {properties: {
                   ($pt): {type: "title", title: [{type: "text", text: {content: ("[\($label) #\($x.number)] \($x.title)" | .[0:2000])}}]},
                   ($pd): {type: "date", date: {start: $day}},
                   ($pk): {type: "multi_select", multi_select: [{name: $kind}]},
                   ($pl): {type: "url", url: $x.html_url}
-                }}' "$event" > "$row"
+                }}
+              + (if $icon != "" then {icon: {type: "emoji", emoji: $icon}} else {} end)
+              + (if $body != "" then {markdown: $body} else {} end)' "$event" > "$row"
           else
             # 손으로 실행했을 때: 연결이 되는지 보는 줄 하나를 만든다.
             day="$(TZ="$LOG_TZ" date +%F)"
             run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             jq -n --arg day "$day" --arg url "$run_url" \
-               --arg pt "$PROP_TITLE" --arg pd "$PROP_DATE" --arg pl "$PROP_LINK" '
+               --arg pt "$PROP_TITLE" --arg pd "$PROP_DATE" --arg pl "$PROP_LINK" --arg icon "$ROW_ICON" '
               {properties: {
                   ($pt): {type: "title", title: [{type: "text", text: {content: "연결 확인 (손으로 실행함, 확인한 뒤 지워도 됨)"}}]},
                   ($pd): {type: "date", date: {start: $day}},
                   ($pl): {type: "url", url: $url}
-                }}' > "$row"
+                }}
+              + (if $icon != "" then {icon: {type: "emoji", emoji: $icon}} else {} end)
+              + {markdown: "### 연결 확인\n\n손으로 실행해서 만든 줄입니다. 본문이 이렇게 들어갑니다.\n\n- [ ] 할 일 표시\n- 목록 표시"}' > "$row"
           fi
 
           echo "go=true" >> "$GITHUB_OUTPUT"
@@ -100,7 +115,7 @@ jobs:
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
-          NOTION_VERSION: "2025-09-03"
+          NOTION_VERSION: "2026-03-11"
         run: |
           set -euo pipefail
           row="$RUNNER_TEMP/notion-row.json"
@@ -120,12 +135,17 @@ jobs:
             exit 1
           fi
 
+          # Notion이 오류로 답했으면 그 코드와 설명을 한 줄로 돌려준다. 아니면 빈 글.
+          notion_error() {
+            [ -s "$resp" ] || return 0
+            jq -r 'select(.object == "error") | "\(.code // "?") / \(.message // "")"' "$resp" 2>/dev/null \
+              | tr '\r\n' '  ' | cut -c1-300 || true
+          }
+
           fail() {
-            echo "::error::$1"
-            if [ -s "$resp" ]; then
-              # Notion이 오류로 답했을 때만 그 코드와 설명을 보여 준다.
-              jq -r 'select(.object == "error") | "Notion 응답: \(.code // "?") / \(.message // "")"' "$resp" 2>/dev/null || true
-            fi
+            local detail
+            detail="$(notion_error)"
+            echo "::error::$1${detail:+ Notion 응답: $detail}"
             exit 1
           }
 
@@ -154,6 +174,16 @@ jobs:
           # 2. 행을 추가한다.
           jq --arg ds "$ds_id" '. + {parent: {type: "data_source_id", data_source_id: $ds}}' "$row" > "$body"
           code="$(notion POST pages "$body")" || fail "Notion에 연결하지 못했습니다."
+
+          # 본문 때문에 거절됐을 수 있으면, 본문을 빼고 한 번만 다시 보낸다. 줄은 남기려는 것이다.
+          if [ "$code" = 400 ] && jq -e 'has("markdown")' "$body" > /dev/null; then
+            why="$(notion_error)"
+            echo "::warning::본문을 옮기지 못해서 제목과 링크만 적습니다.${why:+ Notion 응답: $why}"
+            jq 'del(.markdown)' "$body" > "$body.tmp"
+            mv "$body.tmp" "$body"
+            code="$(notion POST pages "$body")" || fail "Notion에 연결하지 못했습니다."
+          fi
+
           case "$code" in
             2??) ;;
             *) fail "작업일지에 줄을 추가하지 못했습니다 (HTTP $code). 칸 이름과 종류 값이 이 파일의 env와 같은지, 연결에 추가 권한이 있는지 봅니다." ;;
