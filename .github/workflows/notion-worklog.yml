@@ -1,0 +1,162 @@
+# 이슈와 PR이 새로 열리면 Notion 작업일지에 한 줄을 추가한다.
+#
+# 저장소 비밀값 두 개가 있어야 움직인다 (Settings → Secrets and variables → Actions).
+#   NOTION_TOKEN        Notion 연결의 API 토큰
+#   NOTION_DATABASE_ID  작업일지 데이터베이스의 ID (32자리)
+# 둘 중 하나라도 없으면 아무것도 하지 않고 끝난다. 켜는 순서는 docs/owner-setup.md 7절에 있다.
+#
+# 이슈와 PR의 제목은 누구나 쓸 수 있는 글이다. 그래서 셸 명령에 끼워 넣지 않고,
+# 이벤트 파일에서 jq로만 읽어 JSON으로 옮긴다. 로그에도 찍지 않는다.
+
+name: Notion 작업일지
+
+on:
+  issues:
+    types: [opened]
+  pull_request:
+    types: [opened]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  add-row:
+    name: 작업일지에 한 줄 추가
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # Notion 작업일지의 칸 이름과 종류 값. Notion에서 이름을 바꾸면 여기도 맞춘다.
+      PROP_TITLE: 제목
+      PROP_DATE: 날짜
+      PROP_KIND: 종류
+      PROP_LINK: GitHub 링크
+      KIND_ISSUE: 이슈
+      KIND_PR: 변경
+      # 날짜 칸에 적을 날짜의 기준 시간대
+      LOG_TZ: Asia/Seoul
+    steps:
+      - name: 행 내용 만들기
+        id: row
+        run: |
+          set -euo pipefail
+          event="$GITHUB_EVENT_PATH"
+          row="$RUNNER_TEMP/notion-row.json"
+
+          case "$GITHUB_EVENT_NAME" in
+            issues)
+              # 공개 저장소라 누구나 이슈를 열 수 있다. 주인과 초대받은 사람이 연 것만 적는다.
+              assoc="$(jq -r '.issue.author_association // ""' "$event")"
+              case "$assoc" in
+                OWNER|MEMBER|COLLABORATOR) ;;
+                *)
+                  echo "::notice::주인이나 초대받은 사람이 연 이슈가 아니라서 적지 않습니다. GitHub가 준 값: ${assoc:-없음}"
+                  echo "go=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                  ;;
+              esac
+              node=issue; label=이슈; kind="$KIND_ISSUE"
+              ;;
+            pull_request)
+              node=pull_request; label=PR; kind="$KIND_PR"
+              ;;
+            workflow_dispatch)
+              node=""
+              ;;
+            *)
+              echo "::error::다루지 않는 이벤트입니다: $GITHUB_EVENT_NAME"
+              exit 1
+              ;;
+          esac
+
+          if [ -n "$node" ]; then
+            created="$(jq -r --arg n "$node" '.[$n].created_at // ""' "$event")"
+            day="$(TZ="$LOG_TZ" date -d "${created:-now}" +%F)"
+            jq --arg n "$node" --arg label "$label" --arg kind "$kind" --arg day "$day" \
+               --arg pt "$PROP_TITLE" --arg pd "$PROP_DATE" --arg pk "$PROP_KIND" --arg pl "$PROP_LINK" '
+              .[$n] as $x
+              | {properties: {
+                  ($pt): {type: "title", title: [{type: "text", text: {content: ("[\($label) #\($x.number)] \($x.title)" | .[0:2000])}}]},
+                  ($pd): {type: "date", date: {start: $day}},
+                  ($pk): {type: "multi_select", multi_select: [{name: $kind}]},
+                  ($pl): {type: "url", url: $x.html_url}
+                }}' "$event" > "$row"
+          else
+            # 손으로 실행했을 때: 연결이 되는지 보는 줄 하나를 만든다.
+            day="$(TZ="$LOG_TZ" date +%F)"
+            run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            jq -n --arg day "$day" --arg url "$run_url" \
+               --arg pt "$PROP_TITLE" --arg pd "$PROP_DATE" --arg pl "$PROP_LINK" '
+              {properties: {
+                  ($pt): {type: "title", title: [{type: "text", text: {content: "연결 확인 (손으로 실행함, 확인한 뒤 지워도 됨)"}}]},
+                  ($pd): {type: "date", date: {start: $day}},
+                  ($pl): {type: "url", url: $url}
+                }}' > "$row"
+          fi
+
+          echo "go=true" >> "$GITHUB_OUTPUT"
+
+      - name: Notion에 추가
+        if: steps.row.outputs.go == 'true'
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
+          NOTION_VERSION: "2025-09-03"
+        run: |
+          set -euo pipefail
+          row="$RUNNER_TEMP/notion-row.json"
+          resp="$RUNNER_TEMP/notion-response.json"
+          body="$RUNNER_TEMP/notion-body.json"
+
+          token="$(printf '%s' "${NOTION_TOKEN:-}" | tr -d '[:space:]')"
+          db_id="$(printf '%s' "${NOTION_DATABASE_ID:-}" | tr -d '[:space:]')"
+
+          if [ -z "$token" ] || [ -z "$db_id" ]; then
+            echo "::notice::NOTION_TOKEN이나 NOTION_DATABASE_ID가 없어서 적지 않고 끝냅니다. 포크에서 연 PR에는 GitHub가 비밀값을 넘기지 않습니다."
+            exit 0
+          fi
+
+          if ! printf '%s' "$db_id" | grep -Eq '^[0-9a-fA-F]{8}-?([0-9a-fA-F]{4}-?){3}[0-9a-fA-F]{12}$'; then
+            echo "::error::NOTION_DATABASE_ID에는 32자리 ID만 넣습니다. 주소 전체를 넣지 않습니다."
+            exit 1
+          fi
+
+          fail() {
+            echo "::error::$1"
+            if [ -s "$resp" ]; then
+              # Notion이 오류로 답했을 때만 그 코드와 설명을 보여 준다.
+              jq -r 'select(.object == "error") | "Notion 응답: \(.code // "?") / \(.message // "")"' "$resp" 2>/dev/null || true
+            fi
+            exit 1
+          }
+
+          # notion <메서드> <경로> [보낼 파일] → HTTP 상태 코드를 출력하고, 응답 본문은 $resp에 둔다.
+          notion() {
+            local method="$1" path="$2" data="${3:-}"
+            : > "$resp"
+            local args=(-sS --max-time 30 -o "$resp" -w '%{http_code}' -X "$method"
+              -H "Authorization: Bearer $token"
+              -H "Notion-Version: $NOTION_VERSION")
+            if [ -n "$data" ]; then
+              args+=(-H 'Content-Type: application/json' --data-binary "@$data")
+            fi
+            curl "${args[@]}" "https://api.notion.com/v1/$path"
+          }
+
+          # 1. 데이터베이스에서 행을 넣을 데이터 소스를 찾는다.
+          code="$(notion GET "databases/$db_id")" || fail "Notion에 연결하지 못했습니다."
+          case "$code" in
+            2??) ;;
+            *) fail "작업일지 데이터베이스를 읽지 못했습니다 (HTTP $code). 연결을 팀 공간 페이지에 추가했는지, ID가 맞는지, 연결에 읽기 권한이 있는지 봅니다." ;;
+          esac
+          ds_id="$(jq -r '.data_sources[0].id // empty' "$resp")"
+          [ -n "$ds_id" ] || fail "데이터베이스에서 데이터 소스를 찾지 못했습니다."
+
+          # 2. 행을 추가한다.
+          jq --arg ds "$ds_id" '. + {parent: {type: "data_source_id", data_source_id: $ds}}' "$row" > "$body"
+          code="$(notion POST pages "$body")" || fail "Notion에 연결하지 못했습니다."
+          case "$code" in
+            2??) ;;
+            *) fail "작업일지에 줄을 추가하지 못했습니다 (HTTP $code). 칸 이름과 종류 값이 이 파일의 env와 같은지, 연결에 추가 권한이 있는지 봅니다." ;;
+          esac
+
+          echo "::notice::Notion 작업일지에 한 줄을 추가했습니다."

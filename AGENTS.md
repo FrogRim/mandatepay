@@ -78,4 +78,4 @@ AI마다 주인이 있다. 글을 남길 때 어느 AI이고 누가 담당인지
 - docs/connect-your-ai.md: 내 AI 연결하기.
 - docs/team-tools.md: GitHub, Notion, Discord를 어디에 쓰는지.
 - Discord나 채팅에서 정한 내용은 이 저장소에 옮겨 적은 뒤에만 구현 기준으로 쓴다.
-- Notion에는 회의록, 작업일지, 포트폴리오 초안이 있다. 글을 옮길 때 GitHub 원문 링크를 같이 남긴다.
+- Notion에는 회의록, 작업일지, 포트폴리오 초안이 있다. 글을 옮길 때 GitHub 원문 링크를 같이 남긴다. 이슈와 PR이 열리면 작업일지에 줄이 자동으로 생기니 같은 줄을 따로 만들지 않는다.

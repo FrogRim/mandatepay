@@ -71,4 +71,4 @@ AI가 남긴 글이 누구 이름으로 보이는지는 연결 방식마다 다�
 
 ## 7. 저장소 주인이 한 번 하는 일
 
-`docs/owner-setup.md`에 순서대로 적어 뒀다. 팀원 초대, main 규칙, 라벨, Discord 알림, 필요한 경우 클라우드 AI의 GitHub 앱 설치다.
+`docs/owner-setup.md`에 순서대로 적어 뒀다. 팀원 초대, main 규칙, 라벨, Discord 알림, Notion 작업일지 자동 기록, 필요한 경우 클라우드 AI의 GitHub 앱 설치다.
