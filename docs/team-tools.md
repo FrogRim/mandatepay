@@ -21,6 +21,8 @@
 
 GitHub 알림 연결 순서는 `docs/owner-setup.md` 5절에 있다. 웹훅 주소는 비밀이라 Discord 채널에도 올리지 않는다.
 
+PR이 main과 부딪히면 GitHub Actions가 충돌 알림을 따로 보낸다. 저장소 비밀값에 넣은 웹후크의 채널로 간다. 켜는 순서는 `docs/automation.md` 1절에 있다.
+
 | 팀이 정할 것 | 팀 작성란 |
 |---|---|
 | Discord로 받을 GitHub 알림 | ______ |

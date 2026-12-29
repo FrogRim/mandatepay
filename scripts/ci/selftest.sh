@@ -133,8 +133,20 @@ expect_fail "입력 칸이 없는 양식" "${config[@]}"
 fresh; printf 'name: x\non: pull_request_target\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n' > "$work/case/.github/workflows/bad.yml"
 expect_fail "pull_request_target" "${config[@]}"
 
+fresh; printf '      - run: git fetch origin "refs/pull/1/merge"\n' >> "$work/case/.github/workflows/conflict-alert.yml"
+expect_fail "pull_request_target 파일이 PR의 코드를 받음" "${config[@]}"
+
+fresh; printf '      - uses: someone/some-action@v1\n' >> "$work/case/.github/workflows/auto-merge.yml"
+expect_fail "pull_request_target 파일이 남의 액션을 씀" "${config[@]}"
+
 fresh; printf 'name: x\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n   - run: echo hi\n' > "$work/case/.github/workflows/bad.yml"
 expect_fail "깨진 YAML" "${config[@]}"
+
+fresh; printf '{"shared": [{"id": "A B", "paths": ["../x"]}], "groups": []}\n' > "$work/case/.github/conflict-rules.json"
+expect_fail "모양이 틀린 겹침 규칙" "${config[@]}"
+
+fresh; printf '{"shared": []}\n' > "$work/case/.github/conflict-rules.json"
+expect_fail "groups가 없는 겹침 규칙" "${config[@]}"
 
 fresh; printf '# 다른 내용\n' > "$work/case/CLAUDE.md"
 expect_fail "연결 파일이 AGENTS.md를 안 가리킴" "${config[@]}"

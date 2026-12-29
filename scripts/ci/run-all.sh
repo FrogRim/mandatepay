@@ -48,6 +48,7 @@ run "문서 링크와 절 참조" "$PYTHON" "$here/check_links.py"
 run "설정 파일과 양식" "$PYTHON" "$here/check_config.py"
 run "셸 스크립트" bash "$here/check_shell.sh"
 run "검사가 실제로 잡는지" bash "$here/selftest.sh"
+run "자동화 스크립트 시험" "$PYTHON" "$here/test_automation.py"
 
 failed=0
 echo "== 결과"
