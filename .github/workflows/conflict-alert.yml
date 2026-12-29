@@ -1,0 +1,54 @@
+# 충돌 알림.
+#
+# 열린 PR 가운데 그대로는 합칠 수 없게 된 것을 찾아 Discord로 알린다.
+# - PR이 열리거나 새 커밋이 올라올 때: 그 PR을 본다.
+# - main에 push될 때: 열린 PR을 모두 보고, 방금 들어간 변경과 같은 파일을 고친 PR만 알린다.
+# - Actions 탭에서 손으로 돌릴 때: 충돌이 난 PR을 모두 알린다.
+#
+# 저장소 비밀값 DISCORD_WEBHOOK_URL이 없으면 찾기만 하고 알리지 않는다. 넣는 법은 docs/automation.md 1절에 있다.
+#
+# 이렇게 만든 이유:
+# - GitHub에는 충돌 이벤트가 없다. PR마다 mergeable 값을 읽어야 한다.
+# - 충돌이 난 PR에서는 pull_request 워크플로가 돌지 않는다. 그래서 pull_request_target을 쓴다.
+# - pull_request_target은 main의 워크플로와 main의 스크립트로 돈다. PR에 든 코드는 받지도 돌리지도 않는다.
+#   비밀값이 PR의 코드에 닿지 않게 하려는 것이다. 이 파일에 PR의 코드를 받는 단계를 넣지 않는다.
+# - 토큰은 읽기 권한만 준다. PR 제목과 브랜치 이름은 스크립트가 글자로만 다룬다.
+# - 남이 만든 액션을 쓰지 않는다.
+
+name: 충돌 알림
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: conflict-alert-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  alert:
+    name: 충돌 확인
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: 저장소 받기 (main)
+        run: |
+          set -euo pipefail
+          # pull_request_target과 push에서 GITHUB_SHA는 main의 커밋이다.
+          git clone -q --depth=1 --no-checkout "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: 충돌 확인하고 알리기
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python3 scripts/automation/conflict_alert.py
