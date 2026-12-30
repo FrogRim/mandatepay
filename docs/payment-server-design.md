@@ -17,6 +17,7 @@ B는 결제 요청 하나를 받아 권한 확인, 예산 선점, 청구, 원장
 | 5 | 원장 형식 | 확정된 지출만 한 줄씩 쌓는다 | 차변과 대변을 나누는 복식부기: 환불과 정산이 생기면 유리하지만 첫 버전에는 크다 | C |
 | 6 | 모의 결제사 담당과 API | 아래 "모의 결제사에 필요한 것"을 요구 사항으로 삼는다 | B가 직접 만든다: 빠르지만 같은 오해가 양쪽에 들어갈 수 있다 | FrogRim, C |
 | 7 | B의 기술 | Java, Spring Boot, MySQL 8.4 | 저장소에 적힌 후보는 Kotlin + Spring Boot, TypeScript + NestJS다 | FrogRim |
+| 8 | `review_required`로 넘긴 결제의 처리 | 담당과 기한을 정하고, 정할 때까지 예산을 풀지 않는다 | 기한이 지나면 자동으로 푼다: 이미 청구됐다면 예산을 넘겨 쓴다 | 팀 전체 |
 
 ## 맡은 범위와 연결 지점
 
@@ -61,7 +62,7 @@ flowchart TD
 
 결제사를 부르는 동안에는 DB 트랜잭션을 열어 두지 않는다. 느린 응답 하나가 예산 행을 계속 잠그면 다른 결제가 모두 기다리기 때문이다.
 
-1. **트랜잭션 1:** 권한을 확인하고, 예산 행을 잠가 금액을 잡고, 결제를 `RESERVED`로 저장한다. `next_check_at`은 지금부터 30초 뒤로 넣는다.
+1. **트랜잭션 1:** 권한과 예산 행을 잠그고, 같은 주문의 결제가 이미 있는지 본다. 없으면 권한과 예산을 확인해 금액을 잡고, 결제를 `RESERVED`로 저장한다. `next_check_at`은 지금부터 30초 뒤로 넣는다.
 2. **트랜잭션 2:** `RESERVED`를 `CHARGING`으로 바꾸고 `next_check_at`을 다시 30초 뒤로 넣는다. 바꾸는 데 성공한 한 곳만 청구를 보낸다.
 3. **트랜잭션 밖:** 결제사에 청구한다. 결제사 멱등키로 `paymentId`를 쓴다.
 4. **트랜잭션 3:** 승인이면 선점을 지출로 옮기고, 원장을 쓰고, `SUCCEEDED`로 바꾼다. 세 가지는 함께 저장되거나 함께 취소된다. 거절이면 선점을 풀고 `FAILED`로 바꾼다. 답이 없으면 `CHARGING`일 때만 `UNKNOWN`으로 바꾸고 `next_check_at`을 5초 뒤로 넣는다.
@@ -210,7 +211,9 @@ HTTP 코드는 요청을 처리했는지를, `status`는 결제 결과를 나타
 | `payment_events` | 상태가 바뀐 기록 | 없는 결제를 가리키는 것 |
 | `ledger_entries` | 확정된 지출 | 같은 결제를 두 번 적는 것, 수정과 삭제 |
 
-가용 금액은 따로 저장하지 않고 `한도 - 선점 - 지출`로 계산한다. 문자 비교는 `utf8mb4_bin`을 쓴다. MySQL 기본 설정은 멱등키 `Key`와 `key`를 같은 값으로 보기 때문이다.
+가용 금액은 따로 저장하지 않고 `한도 - 선점 - 지출`로 계산한다. 문자 비교는 `utf8mb4_0900_bin`을 쓴다. MySQL 기본 설정은 멱등키 `Key`와 `key`를 같은 값으로 보고, `utf8mb4_bin`은 `o1`과 뒤에 공백이 붙은 `o1 `을 같은 값으로 보기 때문이다.
+
+원장 트리거는 `UPDATE`와 `DELETE`만 막고 `TRUNCATE`는 막지 못한다. 서버가 쓰는 DB 계정에는 `DROP` 권한을 주지 않는다.
 
 ### 예산과 권한
 
@@ -224,7 +227,7 @@ CREATE TABLE budgets (
   CONSTRAINT ck_budget CHECK (
     limit_amount >= 0 AND reserved_amount >= 0 AND spent_amount >= 0
     AND reserved_amount + spent_amount <= limit_amount)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE mandates (
   id                 VARCHAR(40) NOT NULL PRIMARY KEY,
@@ -237,7 +240,7 @@ CREATE TABLE mandates (
   created_at         DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   CONSTRAINT fk_mandate_budget FOREIGN KEY (budget_id) REFERENCES budgets (id),
   CONSTRAINT ck_mandate_amount CHECK (max_payment_amount > 0)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 ```
 
 ### 결제
@@ -275,10 +278,11 @@ CREATE TABLE payments (
   CONSTRAINT ck_payment_status CHECK (status IN
     ('REJECTED', 'RESERVED', 'CHARGING', 'UNKNOWN', 'SUCCEEDED', 'FAILED')),
   CONSTRAINT ck_payment_next_check CHECK (
-    status IN ('REJECTED', 'SUCCEEDED', 'FAILED')
-    OR next_check_at IS NOT NULL OR review_required),
+    (status IN ('REJECTED', 'SUCCEEDED', 'FAILED') AND next_check_at IS NULL)
+    OR (status IN ('RESERVED', 'CHARGING', 'UNKNOWN')
+        AND (next_check_at IS NOT NULL OR review_required))),
   KEY ix_payment_recovery (next_check_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE payment_events (
   id          BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -289,7 +293,7 @@ CREATE TABLE payment_events (
   detail      VARCHAR(500) NULL,
   created_at  DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   CONSTRAINT fk_event_payment FOREIGN KEY (payment_id) REFERENCES payments (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 ```
 
 ### 원장
@@ -310,7 +314,7 @@ CREATE TABLE ledger_entries (
   CONSTRAINT ck_ledger_type    CHECK (entry_type IN ('SPEND')),
   CONSTRAINT ck_ledger_amount  CHECK (amount > 0),
   KEY ix_ledger_created (created_at, id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TRIGGER ledger_no_update BEFORE UPDATE ON ledger_entries FOR EACH ROW
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ledger_entries is append-only';
@@ -336,9 +340,9 @@ CREATE TRIGGER ledger_no_delete BEFORE DELETE ON ledger_entries FOR EACH ROW
 
 ### 서버가 중간에 멈췄을 때
 
-`next_check_at`이 지난 결제를 복구 작업이 주기적으로 찾는다. `FOR UPDATE SKIP LOCKED`로 가져와 다음 확인 시각을 미루고 커밋한 뒤 결제사를 부른다. `SKIP LOCKED`는 이 짧은 트랜잭션 동안만 겹침을 막는다. 결제사 호출이 다음 확인 시각보다 길어지면 다른 복구 작업이 같은 결제를 또 잡을 수 있다. 그래도 청구는 결제사 멱등키가, 원장과 예산은 확정할 때의 상태 조건이 한 번만 반영되게 한다.
+상태가 `RESERVED`, `CHARGING`, `UNKNOWN`이고 `next_check_at`이 지난 결제를 복구 작업이 주기적으로 찾는다. `FOR UPDATE SKIP LOCKED`로 가져와 다음 확인 시각을 미루고 커밋한 뒤 결제사를 부른다. `SKIP LOCKED`는 이 짧은 트랜잭션 동안만 겹침을 막는다. 결제사 호출이 다음 확인 시각보다 길어지면 다른 복구 작업이 같은 결제를 또 잡을 수 있다. 그래도 청구는 결제사 멱등키가, 원장과 예산은 확정할 때의 상태 조건이 한 번만 반영되게 한다.
 
-끝나지 않은 상태를 저장하는 트랜잭션은 `next_check_at`도 함께 넣는다. 빠뜨리면 복구 작업이 그 결제를 영영 찾지 못하므로 `ck_payment_next_check` 제약이 저장을 거부한다. 최종 상태가 되면 `NULL`로 비우고, `review_required`를 켠 결제는 사람이 보므로 비워도 된다.
+끝나지 않은 상태를 저장하는 트랜잭션은 `next_check_at`도 함께 넣는다. 빠뜨리면 복구 작업이 그 결제를 영영 찾지 못하므로 `ck_payment_next_check` 제약이 저장을 거부한다. 최종 상태가 되면 `NULL`로 비우고, 비우지 않아도 같은 제약이 거부한다. `review_required`를 켠 결제는 사람이 보므로 비워도 된다.
 
 | 저장하는 상태 | `next_check_at` | 이유 |
 | --- | --- | --- |
@@ -354,10 +358,11 @@ CREATE TRIGGER ledger_no_delete BEFORE DELETE ON ledger_entries FOR EACH ROW
 ### 같은 요청이 두 번 올 때
 
 - A는 "이 물건을 사겠다"는 결정마다 멱등키를 하나 만들고, 다시 보낼 때 같은 키를 쓴다.
-- `request_hash`는 요청을 읽은 뒤의 값으로 만든다. `[mandateId, merchantId, orderId, amount, currency]`를 이 순서의 공백 없는 JSON 배열로 적고 UTF-8로 SHA-256을 구한다. 그래서 A가 보낸 JSON의 필드 순서나 공백이 달라도 같은 내용으로 본다. 어떤 필드를 넣을지는 A와 함께 확정한다.
+- `request_hash`는 요청을 읽은 뒤의 값으로 만든다. `[mandateId, merchantId, orderId, amount, currency]`를 이 순서의 공백 없는 JSON 배열로 적고 UTF-8로 SHA-256을 구한다. 한글 같은 비ASCII 문자는 `\u` 형식으로 바꾸지 않고 그대로 두며, 금액은 소수점 없는 정수로 적는다. 그래서 A가 보낸 JSON의 필드 순서나 공백이 달라도 같은 내용으로 본다. 어떤 필드를 넣을지는 A와 함께 확정한다.
 - 키가 같고 내용(`request_hash`)도 같으면 새로 결제하지 않고 기존 결제의 현재 상태를 준다. 이 확인은 권한 확인보다 먼저 한다.
 - 키가 같은데 내용이 다르면 409를 준다.
-- 에이전트가 실수로 새 키를 만들어도, 같은 가게의 같은 `orderId`가 진행 중이거나 완료됐으면 409를 준다.
+- 에이전트가 실수로 새 키를 만들어도, 같은 가게의 같은 `orderId`가 진행 중이거나 완료됐으면 409를 준다. 이 확인은 권한이나 예산으로 거절하기 전에 한다. 순서가 바뀌면 이미 결제된 주문에 `BUDGET_EXCEEDED`가 나가고, A가 실패로 알고 다시 살 수 있다.
+- 찾은 결제의 에이전트와 멱등키가 이번 요청과 같으면 409가 아니라 위의 같은 키 규칙을 따른다. 같은 요청이 동시에 들어온 경우다.
 - 동시에 들어와 `UNIQUE` 제약에 걸린 쪽은 트랜잭션을 되돌리고, 새 트랜잭션에서 기존 결제를 읽는다.
 
 ### 여러 에이전트가 같은 예산을 쓸 때
@@ -365,15 +370,21 @@ CREATE TRIGGER ledger_no_delete BEFORE DELETE ON ledger_entries FOR EACH ROW
 모든 트랜잭션은 **권한, 예산, 결제** 순서로 잠근다. 필요 없는 단계는 건너뛰되 순서는 바꾸지 않는다.
 
 ```sql
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
 START TRANSACTION;
 SELECT * FROM mandates WHERE id = ? FOR SHARE;
 SELECT * FROM budgets  WHERE id = ? FOR UPDATE;
--- 가용 금액이 충분할 때만
+-- 같은 주문이 진행 중이거나 완료됐는지 본다. 있으면 ROLLBACK하고 409
+SELECT id, agent_id, idempotency_key FROM payments
+ WHERE merchant_id = ? AND active_order_id = ? FOR SHARE;
+-- 여기부터 권한과 예산을 확인한다. 가용 금액이 충분할 때만
 UPDATE budgets SET reserved_amount = reserved_amount + ? WHERE id = ?;
--- 충분하면 RESERVED, 부족하면 REJECTED
+-- 통과하면 RESERVED, 권한이나 예산에서 막히면 REJECTED
 INSERT INTO payments (...) VALUES (...);
 COMMIT;
 ```
+
+같은 주문을 `FOR SHARE`로 읽는 이유는 다른 예산에서 같은 주문을 저장하는 중이면 끝날 때까지 기다리기 위해서다. 격리 수준은 `READ COMMITTED`로 둔다. MySQL 기본값인 `REPEATABLE READ`에서는 없는 주문을 읽을 때도 그 사이 구간을 잠가서, 서로 다른 예산의 요청끼리 교착 상태가 될 수 있다.
 
 결제를 먼저 `INSERT`하고 예산을 나중에 고치면 교착 상태가 생긴다. `payments`의 외래 키가 예산 행에 공유 잠금을 걸고, 여러 요청이 그 잠금을 쥔 채 서로를 기다리기 때문이다. 아래 확인 결과에 실제 횟수가 있다.
 
@@ -406,12 +417,18 @@ UPDATE payments SET status = 'SUCCEEDED', provider_charge_id = ?, next_check_at 
 | 같은 상황에서 결제를 먼저 `INSERT`하는 순서 | 초과는 없지만 30건 중 25건에서 27건이 교착 상태로 실패 |
 | 같은 멱등키로 30건 동시 요청 | 결제 1건 |
 | 새 멱등키, 같은 주문으로 30건 동시 요청 | 결제 1건 |
+| 이미 `SUCCEEDED`나 `UNKNOWN`인 주문을 새 키로 7,000원 재요청(남은 예산 3,000원) | 409, 예산과 원장 그대로 |
+| 결제된 주문을 권한이 만료된 뒤 새 키로 재요청 | 409 |
+| 예산이 다른 두 에이전트가 같은 주문을 30건 동시 요청 | 1건 선점, 29건 409, 교착 상태 0건 |
+| 다른 예산에서 같은 주문을 저장하는 중에 예산이 모자란 쪽이 요청 | 저장이 끝나기를 기다린 뒤 409 |
 | 확정, 중복 요청, 새 요청 35건을 섞어서 동시 실행 | 선점 2,000원, 지출 7,000원, 원장 1줄, 교착 상태 0건 |
 | 예산을 잡은 직후 중단, 복구 작업 10개가 동시에 시작 | 영수증 1건, 원장 1줄, 지출 7,000원 |
 | 승인 뒤 원장 저장 전 중단, 복구 작업 10개가 동시에 시작 | 영수증 1건, 원장 1줄, 지출 7,000원 |
 | 복구 작업 10개와 늦게 온 원래 응답 10개가 겹침 | 영수증 1건, 원장 1줄, 지출 7,000원 |
 
-끝나지 않은 결제의 `next_check_at`을 비우기, 원장 줄을 수정하거나 삭제하기, 선점 금액을 한도보다 크게 바꾸기는 DB가 거부했다.
+409는 프로시저가 되돌리고 돌려준 결과를 규칙에 대응시킨 것이다. 같은 실험을 `REPEATABLE READ`로 돌리면 예산이 다른 두 에이전트의 같은 주문 요청에서 3회 중 1회, 30건 중 1건이 교착 상태로 실패했다.
+
+끝나지 않은 결제의 `next_check_at`을 비우기, 최종 상태에 `next_check_at`을 남기기, 원장 줄을 수정하거나 삭제하기, 선점 금액을 한도보다 크게 바꾸기는 DB가 거부했다. `DROP` 권한이 없는 계정의 `TRUNCATE`도 거부됐다.
 
 ### 문서로만 따라가 본 것
 
