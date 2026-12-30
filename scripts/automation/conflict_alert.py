@@ -2,7 +2,8 @@
 """충돌 알림. 열린 PR 가운데 그대로는 합칠 수 없게 된 것을 찾아 Discord로 알린다.
 
 GitHub에는 "충돌이 났다"는 이벤트가 없다. 그래서 아래 때에 PR의 mergeable 값을 직접 읽는다.
-- PR이 열리거나 새 커밋이 올라올 때: 그 PR 하나를 본다.
+- PR의 브랜치에 push가 올 때: 그 브랜치에서 연 PR을 본다. push 직후에 PR을 여는 경우를 보려고 PR이 없으면 잠깐 기다린다.
+  이 저장소 안의 브랜치만 본다. branch-push.yml의 실행이 생기면 workflow_run으로 이 스크립트가 돈다.
 - main에 push될 때(다른 PR이 합쳐졌을 때): 열린 PR을 모두 보고, 방금 들어간 변경과 같은 파일을 고친 PR만 알린다.
   방금 들어간 변경의 파일 목록을 알 수 없으면 충돌이 난 PR을 모두 알린다.
 - Actions 탭에서 손으로 돌릴 때: 충돌이 난 PR을 모두 알린다.
@@ -38,6 +39,8 @@ from _github import (  # noqa: E402
 WEBHOOK = re.compile(r"^https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/(?:v[0-9]+/)?webhooks/[0-9]+/[A-Za-z0-9_-]+$")
 MESSAGE_LIMIT = 1900  # Discord는 글 하나에 2000자까지 받는다.
 COMPARE_FILE_LIMIT = 300  # 비교 결과는 파일을 300개까지만 준다. 그 이상이면 목록을 믿지 않는다.
+BRANCH_TRIES = 21  # 브랜치에 push가 온 뒤, 그 브랜치에서 연 PR이 보일 때까지 읽는 횟수.
+BRANCH_WAIT = 15.0  # 그 사이에 쉬는 시간(초). 스물한 번이면 5분쯤 기다린다. PR이 보이면 바로 멈춘다.
 
 
 def mergeable(github, repo, number, tries=6, wait=5.0, sleep=time.sleep):
@@ -74,11 +77,43 @@ def pushed_paths(github, repo, event):
     return changed_paths(files)
 
 
+def pushed_branch(repo, event):
+    """workflow_run 이벤트에서 push가 온 브랜치의 이름을 꺼낸다. 볼 것이 아니면 None.
+
+    이 저장소 안의 브랜치에 온 push만 본다. 브랜치 이름은 남이 지은 글이라 GitHub에 묻는 데만 쓴다.
+    """
+    run = event.get("workflow_run")
+    if not isinstance(run, dict) or run.get("event") != "push":
+        return None
+    if ((run.get("head_repository") or {}).get("full_name")) != repo:
+        return None
+    branch = run.get("head_branch")
+    return branch if isinstance(branch, str) and branch else None
+
+
+def branch_pulls(github, repo, branch, tries=BRANCH_TRIES, wait=BRANCH_WAIT, sleep=time.sleep):
+    """이 저장소의 그 브랜치에서 연 PR의 번호. 없으면 잠깐씩 기다리며 다시 읽는다. 끝내 없으면 빈 목록."""
+    owner = repo.split("/", 1)[0]
+    query = urllib.parse.urlencode({"state": "open", "head": f"{owner}:{branch}"})
+    for attempt in range(tries):
+        prs, _ = github.get_all(f"/repos/{repo}/pulls?{query}")
+        numbers = [
+            pr.get("number") for pr in prs
+            if isinstance(pr, dict) and (pr.get("head") or {}).get("ref") == branch and not from_fork(pr, repo)
+        ]
+        if numbers:
+            return numbers
+        if attempt < tries - 1:
+            sleep(wait)
+    return []
+
+
 def find_conflicts(github, repo, event_name, event, sleep=time.sleep):
     """충돌이 난 PR을 찾는다. (충돌 난 PR 목록, 확인하지 못한 PR 번호, 본 PR 수)를 돌려준다."""
     pushed = None
-    if event_name == "pull_request_target":
-        numbers = [(event.get("pull_request") or {}).get("number")]
+    if event_name == "workflow_run":
+        branch = pushed_branch(repo, event)
+        numbers = branch_pulls(github, repo, branch, sleep=sleep) if branch else []
     else:
         branch = (event.get("repository") or {}).get("default_branch") or "main"
         if event_name == "push":
@@ -185,15 +220,25 @@ def main():
     event_name = os.environ.get("GITHUB_EVENT_NAME", "workflow_dispatch")
     github = GitHub(os.environ.get("GITHUB_TOKEN", ""))
 
+    event = read_event()
     try:
-        conflicts, unknown, looked = find_conflicts(github, repo, event_name, read_event())
+        conflicts, unknown, looked = find_conflicts(github, repo, event_name, event)
     except ApiError as err:
         say("error", f"GitHub에서 PR을 읽지 못했다 ({err}). 충돌을 확인하지 못했다.")
         return 1
 
     outside = [pr for pr in conflicts if from_fork(pr, repo)]
     conflicts = [pr for pr in conflicts if not from_fork(pr, repo)]
-    summary = [f"열린 PR {looked}건을 봤다. 충돌 {len(conflicts)}건, 확인하지 못한 것 {len(unknown)}건."]
+    branch = pushed_branch(repo, event) if event_name == "workflow_run" else None
+    if event_name == "workflow_run" and not branch:
+        summary = ["이 저장소 안의 브랜치에 온 push만 본다. 이번 실행은 볼 것이 없다."]
+    elif branch:
+        summary = [
+            f"`{clean(branch, 60)}` 브랜치에 push가 왔다. 이 브랜치에서 연 PR {looked}건을 봤다. "
+            f"충돌 {len(conflicts)}건, 확인하지 못한 것 {len(unknown)}건."
+        ]
+    else:
+        summary = [f"열린 PR {looked}건을 봤다. 충돌 {len(conflicts)}건, 확인하지 못한 것 {len(unknown)}건."]
     summary += [f"- 충돌: #{int(pr.get('number') or 0)} `{clean(pr.get('title'), 80)}`" for pr in conflicts]
     if outside:
         # 밖에서 누구나 열 수 있는 PR이 팀의 Discord에 글을 올리게 두지 않는다.

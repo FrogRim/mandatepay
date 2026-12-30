@@ -5,8 +5,8 @@
 2. 라벨 목록(.github/labels.json)의 모양.
 3. 이슈 양식(.github/ISSUE_TEMPLATE/*.yml): GitHub이 양식을 버리는 실수가 없는가.
    양식이 깨지면 GitHub은 알리지 않고 그 양식만 목록에서 뺀다.
-4. 워크플로(.github/workflows): 읽히는가. pull_request_target은 정해 둔 파일에서만 쓰고,
-   그 파일은 PR의 코드를 받거나 남이 만든 액션을 쓰지 않는가.
+4. 워크플로(.github/workflows): 읽히는가. pull_request_target을 쓰지 않는가. workflow_run은 정해 둔 파일에서만 쓰고
+   이름으로 가리킨 워크플로가 있는가. 비밀값이나 쓰기 권한을 쥐고 도는 파일이 PR의 코드를 받거나 남이 만든 액션을 쓰지 않는가.
 5. 꼭 있어야 하는 파일과, 도구별 연결 파일이 AGENTS.md를 가리키는가.
 6. 이름에 줄바꿈이나 제어 문자가 든 파일이 없는가.
 7. 겹침 검사의 규칙 파일(.github/conflict-rules.json)의 모양.
@@ -36,12 +36,22 @@ REQUIRED_FILES = [
     "AGENTS.md", "README.md", "SETUP.md", "CLAUDE.md", "GEMINI.md",
     ".github/copilot-instructions.md", ".github/pull_request_template.md",
 ]
-# pull_request_target은 main의 워크플로로 돌고 저장소 비밀값을 볼 수 있다. PR의 코드를 받아 돌리면
-# 남이 보낸 코드가 비밀값을 읽는다. 그래서 아래 파일에서만 쓰고, 이 파일들은 PR의 코드를 가리키는 말을 담지 않는다.
-PR_TARGET_ALLOWED = {".github/workflows/conflict-alert.yml", ".github/workflows/auto-merge.yml"}
-PR_TARGET_BANNED = (
-    "refs/pull/", "head.sha", "head.ref", "head_ref", "GITHUB_HEAD_REF", "merge_commit_sha", "head.repo",
+# pull_request_target은 어느 워크플로에서도 쓰지 않는다. GitHub가 2026-12-02부터 공개 저장소에서 기본으로 막아서
+# 실행이 시작도 못 하고 실패로 끝난다. 막히기 전에도 남이 보낸 PR의 코드가 저장소 비밀값을 볼 수 있는 길이었다.
+BANNED_TRIGGERS = ("pull_request_target",)
+# workflow_run은 main의 워크플로로 돌고 저장소 비밀값을 볼 수 있다. 아래 파일에서만 쓴다.
+WORKFLOW_RUN_ALLOWED = {".github/workflows/conflict-alert.yml"}
+# 비밀값이나 쓰기 권한을 쥐고 도는 파일과, 그 파일에 들어가면 안 되는 말. PR이나 브랜치의 코드를 받아 돌리면
+# 그 코드가 비밀값과 권한을 쓴다. 그래서 그 코드를 가리키는 말을 담지 않고, 남이 만든 액션도 쓰지 않는다.
+PR_CODE_WORDS = (
+    "refs/pull/", "head.sha", "head_sha", "head_commit", "head.ref", "head_ref", "GITHUB_HEAD_REF",
+    "merge_commit_sha", "head.repo",
 )
+GUARDED = {
+    ".github/workflows/conflict-alert.yml": PR_CODE_WORDS,
+    # 이 파일은 pull_request로 돈다. 거기서 GITHUB_SHA는 PR을 합쳐 본 커밋이라 그것도 PR의 코드다.
+    ".github/workflows/auto-merge.yml": PR_CODE_WORDS + ("GITHUB_SHA", "github.sha"),
+}
 RUBY_LOADER = (
     "require 'yaml'; require 'json'; "
     "puts JSON.generate(YAML.safe_load(STDIN.read, aliases: true))"
@@ -182,16 +192,21 @@ def check_workflow(report, name, data, text=""):
     if triggers is None:
         report.error(name, 0, "on이 없다.")
     names = [triggers] if isinstance(triggers, str) else list(triggers or [])
-    pr_target = "pull_request_target" in names
-    if pr_target and name not in PR_TARGET_ALLOWED:
+    for trigger in BANNED_TRIGGERS:
+        if trigger in names:
+            report.error(
+                name, 0,
+                f"{trigger}은 쓰지 않는다. GitHub가 공개 저장소에서 기본으로 막아서 실행이 시작도 못 하고 실패로 끝난다.",
+            )
+    if "workflow_run" in names and name not in WORKFLOW_RUN_ALLOWED:
         report.error(
             name, 0,
-            "pull_request_target은 정해 둔 파일에서만 쓴다. 남이 보낸 PR의 코드가 저장소 비밀값을 볼 수 있는 길이다.",
+            "workflow_run은 정해 둔 파일에서만 쓴다. main의 워크플로로 돌면서 저장소 비밀값을 볼 수 있는 이벤트다.",
         )
-    if pr_target:
-        for word in PR_TARGET_BANNED:
-            if word in text:
-                report.error(name, 0, f"pull_request_target을 쓰는 파일에 PR의 코드를 가리키는 말 '{word}'이(가) 있다.")
+    guarded = name in GUARDED
+    for word in GUARDED.get(name, ()):
+        if word in text:
+            report.error(name, 0, f"비밀값이나 쓰기 권한을 쥐고 도는 파일에 PR의 코드를 가리키는 말 '{word}'이(가) 있다.")
     jobs = data.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         report.error(name, 0, "jobs가 없거나 비어 있다.")
@@ -203,8 +218,28 @@ def check_workflow(report, name, data, text=""):
         if "uses" not in job and ("runs-on" not in job or not isinstance(job.get("steps"), list)):
             report.error(name, 0, f"jobs.{job_name}에 runs-on이나 steps가 없다.")
         steps = job.get("steps") if isinstance(job.get("steps"), list) else []
-        if pr_target and ("uses" in job or any(isinstance(step, dict) and "uses" in step for step in steps)):
-            report.error(name, 0, f"jobs.{job_name}: pull_request_target을 쓰는 파일에서는 액션(uses)을 쓰지 않는다.")
+        if guarded and ("uses" in job or any(isinstance(step, dict) and "uses" in step for step in steps)):
+            report.error(name, 0, f"jobs.{job_name}: 비밀값이나 쓰기 권한을 쥐고 도는 파일에서는 액션(uses)을 쓰지 않는다.")
+
+
+def workflow_run_targets(data):
+    """워크플로가 workflow_run으로 따라 도는 워크플로의 이름들."""
+    triggers = data.get("on", data.get("true")) if isinstance(data, dict) else None
+    spec = triggers.get("workflow_run") if isinstance(triggers, dict) else None
+    targets = spec.get("workflows") if isinstance(spec, dict) else None
+    return [str(target) for target in targets] if isinstance(targets, list) else []
+
+
+def check_workflow_links(report, workflows):
+    """workflow_run은 이름으로 이어진다. 가리킨 이름의 워크플로가 없으면 조용히 돌지 않는다."""
+    known = {str(data.get("name")) for data in workflows.values() if isinstance(data, dict) and data.get("name")}
+    for name, data in workflows.items():
+        triggers = data.get("on", data.get("true")) if isinstance(data, dict) else None
+        if isinstance(triggers, dict) and "workflow_run" in triggers and not workflow_run_targets(data):
+            report.error(name, 0, "workflow_run에 따라 돌 워크플로의 이름(workflows)이 없다.")
+        for target in workflow_run_targets(data):
+            if target not in known:
+                report.error(name, 0, f"workflow_run이 가리키는 워크플로 '{target}'이(가) 없다. 그 파일의 name과 같아야 한다.")
 
 
 def first_line(text):
@@ -244,6 +279,7 @@ def main():
     if ".github/labels.json" in parsed:
         known_labels = check_labels(report, ".github/labels.json", parsed[".github/labels.json"])
 
+    workflows = {}
     for name, data in parsed.items():
         lower = name.lower()
         if lower.startswith(".github/issue_template/") and not lower.endswith(".json"):
@@ -251,6 +287,8 @@ def main():
                 check_form(report, name, data, known_labels)
         elif lower.startswith(".github/workflows/") and not lower.endswith(".json"):
             check_workflow(report, name, data, texts.get(name, ""))
+            workflows[name] = data
+    check_workflow_links(report, workflows)
 
     if RULES_FILE in parsed:
         for problem in validate_rules(parsed[RULES_FILE]):

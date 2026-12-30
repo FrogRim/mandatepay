@@ -3,6 +3,7 @@
 
 GitHub와 Discord에는 가지 않는다. GitHub 자리에는 정해 둔 답을 주는 가짜를 끼우고,
 Discord 자리에는 이 컴퓨터 안에서만 듣는 가짜 서버를 띄운다.
+끝에서는 충돌 알림 스크립트를 통째로 돌린다. 그때도 GitHub 자리에는 이 컴퓨터 안의 가짜 서버가 선다.
 가짜 웹훅 주소는 실행할 때 조각을 이어 붙여 만든다. 통째로 적어 두면 비밀값 검사가 이 파일에서 걸린다.
 
 쓰는 법: python3 scripts/ci/test_automation.py
@@ -14,8 +15,11 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 import threading
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -164,21 +168,64 @@ check("검사 전체: 포크에서 온 PR과는 견주지 않음", report.items 
 
 # 5. 충돌 찾기
 quiet = lambda seconds: None  # noqa: E731
-github = FakeGitHub({f"/repos/{REPO}/pulls/5": pr(5, mergeable=False)})
-conflicts, unknown, looked = alert.find_conflicts(github, REPO, "pull_request_target", {"pull_request": {"number": 5}}, sleep=quiet)
-check("PR 이벤트: 충돌", [c["number"] for c in conflicts] == [5] and unknown == [] and looked == 1)
-github = FakeGitHub({f"/repos/{REPO}/pulls/5": pr(5, mergeable=True)})
-conflicts, unknown, _ = alert.find_conflicts(github, REPO, "pull_request_target", {"pull_request": {"number": 5}}, sleep=quiet)
-check("PR 이벤트: 충돌 없음", conflicts == [] and unknown == [])
-github = FakeGitHub({f"/repos/{REPO}/pulls/5": (pr(5, mergeable=None), pr(5, mergeable=None), pr(5, mergeable=False))})
-conflicts, unknown, _ = alert.find_conflicts(github, REPO, "pull_request_target", {"pull_request": {"number": 5}}, sleep=quiet)
-check("아직 계산 중이면 다시 읽음", [c["number"] for c in conflicts] == [5] and len(github.calls) == 3)
-github = FakeGitHub({f"/repos/{REPO}/pulls/5": pr(5, mergeable=None)})
-conflicts, unknown, _ = alert.find_conflicts(github, REPO, "pull_request_target", {"pull_request": {"number": 5}}, sleep=quiet)
-check("끝내 계산이 안 되면 확인 못 함", conflicts == [] and unknown == [5] and len(github.calls) == 6)
-github = FakeGitHub({f"/repos/{REPO}/pulls/5": pr(5, mergeable=None, state="closed")})
-conflicts, unknown, _ = alert.find_conflicts(github, REPO, "pull_request_target", {"pull_request": {"number": 5}}, sleep=quiet)
+
+
+def branch_push(branch="work-5", event="push", head_repo=REPO):
+    """branch-push 워크플로의 실행이 생겼을 때 충돌 알림이 받는 이벤트."""
+    return {"workflow_run": {"event": event, "head_branch": branch, "head_repository": {"full_name": head_repo}}}
+
+
+def by_branch(branch):
+    return f"/repos/{REPO}/pulls?" + urllib.parse.urlencode({"state": "open", "head": f"someone:{branch}"})
+
+
+github = FakeGitHub({by_branch("work-5"): [pr(5)], f"/repos/{REPO}/pulls/5": pr(5, mergeable=False)})
+conflicts, unknown, looked = alert.find_conflicts(github, REPO, "workflow_run", branch_push(), sleep=quiet)
+check("브랜치 push: 그 브랜치에서 연 PR의 충돌", [c["number"] for c in conflicts] == [5] and unknown == [] and looked == 1)
+github = FakeGitHub({by_branch("work-5"): [pr(5)], f"/repos/{REPO}/pulls/5": pr(5, mergeable=True)})
+conflicts, unknown, _ = alert.find_conflicts(github, REPO, "workflow_run", branch_push(), sleep=quiet)
+check("브랜치 push: 충돌 없음", conflicts == [] and unknown == [])
+github = FakeGitHub({
+    by_branch("work-5"): [pr(5)],
+    f"/repos/{REPO}/pulls/5": (pr(5, mergeable=None), pr(5, mergeable=None), pr(5, mergeable=False)),
+})
+conflicts, unknown, _ = alert.find_conflicts(github, REPO, "workflow_run", branch_push(), sleep=quiet)
+check("아직 계산 중이면 다시 읽음", [c["number"] for c in conflicts] == [5] and len(github.calls) == 4)
+github = FakeGitHub({by_branch("work-5"): [pr(5)], f"/repos/{REPO}/pulls/5": pr(5, mergeable=None)})
+conflicts, unknown, _ = alert.find_conflicts(github, REPO, "workflow_run", branch_push(), sleep=quiet)
+check("끝내 계산이 안 되면 확인 못 함", conflicts == [] and unknown == [5] and len(github.calls) == 7)
+github = FakeGitHub({by_branch("work-5"): [pr(5)], f"/repos/{REPO}/pulls/5": pr(5, mergeable=None, state="closed")})
+conflicts, unknown, _ = alert.find_conflicts(github, REPO, "workflow_run", branch_push(), sleep=quiet)
 check("닫힌 PR은 넘어감", conflicts == [] and unknown == [])
+
+naps = []
+github = FakeGitHub({by_branch("work-5"): ([], [], [pr(5)]), f"/repos/{REPO}/pulls/5": pr(5, mergeable=False)})
+conflicts, _, looked = alert.find_conflicts(github, REPO, "workflow_run", branch_push(), sleep=naps.append)
+check("브랜치 push: push 직후에 연 PR을 기다렸다가 봄", [c["number"] for c in conflicts] == [5] and looked == 1 and len(naps) == 2)
+naps = []
+github = FakeGitHub({by_branch("work-5"): []})
+conflicts, unknown, looked = alert.find_conflicts(github, REPO, "workflow_run", branch_push(), sleep=naps.append)
+check("브랜치 push: 끝내 PR이 없으면 0건", conflicts == [] and unknown == [] and looked == 0)
+check("브랜치 push: 정해 둔 횟수만 읽고 그 사이에만 쉼", len(github.calls) == alert.BRANCH_TRIES and len(naps) == alert.BRANCH_TRIES - 1)
+check("브랜치 push: 기다리는 시간이 5분쯤", 240 <= sum(naps) <= 360)
+for name, event in [
+    ("push가 아닌 실행", branch_push(event="pull_request")),
+    ("다른 저장소의 실행", branch_push(head_repo="outsider/repo")),
+    ("저장소 정보가 없음", {"workflow_run": {"event": "push", "head_branch": "work-5", "head_repository": None}}),
+    ("브랜치 이름이 없음", branch_push(branch="")),
+    ("브랜치 이름이 글자가 아님", branch_push(branch=["work-5"])),
+    ("내용이 없는 이벤트", {}),
+]:
+    github = FakeGitHub({})
+    conflicts, unknown, looked = alert.find_conflicts(github, REPO, "workflow_run", event, sleep=quiet)
+    check(f"브랜치 push: {name}은(는) 보지 않음", (conflicts, unknown, looked) == ([], [], 0) and github.calls == [])
+odd = "feat/a b&state=closed#x"
+github = FakeGitHub({by_branch(odd): [pr(5, head={"ref": odd, "repo": {"full_name": REPO}})], f"/repos/{REPO}/pulls/5": pr(5, mergeable=False)})
+conflicts, _, _ = alert.find_conflicts(github, REPO, "workflow_run", branch_push(branch=odd), sleep=quiet)
+check("브랜치 push: 이름의 특수 문자는 주소에서 풀어 적음", [c["number"] for c in conflicts] == [5] and "&state=closed" not in github.calls[0])
+github = FakeGitHub({by_branch("work-5"): [pr(6), pr(7, head={"ref": "work-5", "repo": {"full_name": "outsider/repo"}})]})
+conflicts, _, looked = alert.find_conflicts(github, REPO, "workflow_run", branch_push(), sleep=quiet)
+check("브랜치 push: 다른 브랜치나 포크의 PR이 섞여 와도 세지 않음", conflicts == [] and looked == 0)
 
 before, after = "a" * 40, "b" * 40
 push = {"ref": "refs/heads/main", "before": before, "after": after, "repository": {"default_branch": "main"}}
@@ -290,6 +337,8 @@ check("확인: 이상한 응답", len(guard.problems({"message": "Not Found"}, "
 check("건너뜀: Draft", "Draft" in guard.skip_reason(pr(5, draft=True), REPO))
 check("건너뜀: 포크", "포크" in guard.skip_reason(pr(5, head={"ref": "x", "repo": {"full_name": "other/repo"}}), REPO))
 check("건너뜀: 닫힘", guard.skip_reason(pr(5, state="closed"), REPO) != "")
+check("건너뜀: 이미 걸려 있음", "이미" in guard.skip_reason(pr(5, auto_merge={"merge_method": "squash"}), REPO))
+check("건너뜀: 걸려 있지 않음", guard.skip_reason(pr(5, auto_merge=None), REPO) == "")
 check("건너뜀: 해당 없음", guard.skip_reason(pr(5), REPO) == "")
 
 # 10. 남이 쓴 글 다듬기, 포크 가리기
@@ -298,6 +347,71 @@ check("포크: 다른 저장소", from_fork(pr(5, head={"ref": "x", "repo": {"fu
 check("포크: 지워진 저장소", from_fork(pr(5, head={"ref": "x", "repo": None}), REPO) is True)
 check("다듬기: 제어 문자", clean("a\x00b\tc\nd", 50) == "a b c d")
 check("다듬기: 길이", len(clean("가" * 100, 10)) == 10)
+
+# 11. 브랜치 push에서 충돌 알림을 처음부터 끝까지 (이 컴퓨터 안의 가짜 GitHub로)
+ODD = "feat/a b"
+ODD_PR = {"title": "결제 흐름", "head": {"ref": ODD, "repo": {"full_name": REPO}}}
+asked = []
+
+
+class Api(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        asked.append(self.path)
+        parts = urllib.parse.urlsplit(self.path)
+        query = urllib.parse.parse_qs(parts.query)
+        body = None
+        if parts.path == f"/repos/{REPO}/pulls" and query.get("head") == [f"someone:{ODD}"] and query.get("state") == ["open"]:
+            body = [pr(5, **ODD_PR)]
+        elif parts.path == f"/repos/{REPO}/pulls/5":
+            body = pr(5, mergeable=False, **ODD_PR)
+        data = json.dumps(body if body is not None else {"message": "Not Found"}).encode("utf-8")
+        self.send_response(404 if body is None else 200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+def run_alert(event, api_url):
+    """충돌 알림 스크립트를 따로 띄워 돌린다. Discord로는 보내지 않게 한다. (끝난 코드, 출력)을 돌려준다."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "event.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(event, handle)
+        # 바깥의 GITHUB_ 값과 웹훅 주소는 넘기지 않는다. 진짜 실행 요약에 쓰거나 진짜로 보내는 일이 없게 한다.
+        env = {key: value for key, value in os.environ.items() if not key.startswith(("GITHUB_", "DISCORD_"))}
+        env.update(
+            GITHUB_REPOSITORY=REPO, GITHUB_EVENT_NAME="workflow_run", GITHUB_EVENT_PATH=path, GITHUB_API_URL=api_url,
+            DRY_RUN="1", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1", PYTHONDONTWRITEBYTECODE="1",
+        )
+        script = os.path.join(HERE, "..", "automation", "conflict_alert.py")
+        done = subprocess.run([sys.executable, script], env=env, capture_output=True, text=True, timeout=120, check=False)
+    return done.returncode, done.stdout + done.stderr
+
+
+api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+threading.Thread(target=api.serve_forever, daemon=True).start()
+api_url = f"http://127.0.0.1:{api.server_address[1]}"
+code, out = run_alert(branch_push(branch=ODD), api_url)
+check("통째로: 브랜치 push에서 충돌을 찾고 보낼 글을 만듦", code == 0 and "DRY_RUN" in out and "#5" in out and "결제 흐름" in out)
+check("통째로: 그 브랜치의 PR 목록과 그 PR만 읽음", len(asked) == 2 and asked[1] == f"/repos/{REPO}/pulls/5")
+first = urllib.parse.urlsplit(asked[0]) if asked else urllib.parse.urlsplit("")
+check(
+    "통째로: 브랜치 이름이 주소의 값 하나로만 들어감",
+    first.path == f"/repos/{REPO}/pulls"
+    and urllib.parse.parse_qs(first.query) == {"state": ["open"], "head": [f"someone:{ODD}"], "per_page": ["100"], "page": ["1"]},
+)
+asked.clear()
+code, out = run_alert(branch_push(branch=ODD, event="pull_request"), api_url)
+check("통째로: push가 아닌 실행이면 GitHub에 묻지 않고 끝남", code == 0 and asked == [] and "볼 것이 없다" in out)
+asked.clear()
+code, out = run_alert(branch_push(branch="gone"), api_url)
+check("통째로: GitHub가 실패하면 실패로 끝남", code == 1 and len(asked) == 1 and "읽지 못했다" in out)
+api.shutdown()
+api.server_close()
 
 if failed:
     print(f"자동화 스크립트 시험: {len(failed)}건이 기대와 다름 (맞은 것 {passed}건)")
