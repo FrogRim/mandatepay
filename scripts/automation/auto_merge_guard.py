@@ -13,7 +13,7 @@ main에 그런 규칙이 없으면 기다릴 것이 없어서 리뷰 없이 바�
 6. 규칙이 병합 방식을 정해 뒀으면 AUTO_MERGE_METHOD가 그 안에 있다.
 7. 저장소 설정에서 자동 병합 허용이 켜져 있다. (읽을 수 있을 때만 본다)
 
-Draft PR과 포크에서 온 PR에는 걸지 않는다. 실패가 아니고 그냥 건너뛴다.
+Draft PR, 포크에서 온 PR, 이미 자동 병합이 걸린 PR에는 걸지 않는다. 실패로 치지 않고 건너뛴다.
 
 .github/workflows/auto-merge.yml이 이 파일을 돌린다. 켜는 순서는 docs/automation.md 3절에 있다.
 규칙은 ruleset만 읽는다. 예전 방식(branch protection)으로 건 규칙은 읽지 못해서 걸지 않는다.
@@ -88,6 +88,8 @@ def skip_reason(pr, repo):
     head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
     if head_repo != repo:
         return "이 저장소 밖(포크)에서 온 PR이다."
+    if pr.get("auto_merge"):
+        return "이미 자동 병합이 걸려 있다."
     return ""
 
 

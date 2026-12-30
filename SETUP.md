@@ -27,7 +27,7 @@
 | `docs/team-tools.md` | GitHub, Notion, Discord를 쓰는 법 |
 | `docs/automation.md` | 충돌 알림, 겹침 검사, 자동 병합. 켜는 순서와 한계 |
 | `docs/assets/` | 로고 이미지 |
-| `.github/` | 이슈와 PR 양식, 라벨 목록, 겹침 검사의 규칙 파일, 워크플로 (기본 검사, Notion 작업일지, 충돌 알림, 겹침 검사, 자동 병합) |
+| `.github/` | 이슈와 PR 양식, 라벨 목록, 겹침 검사의 규칙 파일, 워크플로 (기본 검사, Notion 작업일지, 충돌 알림과 브랜치 push 신호, 겹침 검사, 자동 병합) |
 | `scripts/admin/` | 라벨과 main 규칙을 거는 스크립트 |
 | `scripts/ci/` | 기본 검사. 비밀값 모양, 문서 링크, 설정 파일과 양식, 셸 스크립트를 본다. 겹침 검사도 여기 있다 |
 | `scripts/automation/` | 충돌 알림과 자동 병합 확인 스크립트 |

@@ -133,11 +133,26 @@ expect_fail "입력 칸이 없는 양식" "${config[@]}"
 fresh; printf 'name: x\non: pull_request_target\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n' > "$work/case/.github/workflows/bad.yml"
 expect_fail "pull_request_target" "${config[@]}"
 
+fresh; printf 'name: x\non: pull_request_target\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n' > "$work/case/.github/workflows/conflict-alert.yml"
+expect_fail "전에 허용했던 파일의 pull_request_target" "${config[@]}"
+
 fresh; printf '      - run: git fetch origin "refs/pull/1/merge"\n' >> "$work/case/.github/workflows/conflict-alert.yml"
-expect_fail "pull_request_target 파일이 PR의 코드를 받음" "${config[@]}"
+expect_fail "비밀값을 쓰는 워크플로가 PR의 코드를 받음" "${config[@]}"
 
 fresh; printf '      - uses: someone/some-action@v1\n' >> "$work/case/.github/workflows/auto-merge.yml"
-expect_fail "pull_request_target 파일이 남의 액션을 씀" "${config[@]}"
+expect_fail "쓰기 권한을 쓰는 워크플로가 남의 액션을 씀" "${config[@]}"
+
+fresh
+# 아래 줄의 $GITHUB_SHA는 글자 그대로 적으려는 것이다.
+# shellcheck disable=SC2016
+printf '      - run: git fetch origin "$GITHUB_SHA"\n' >> "$work/case/.github/workflows/auto-merge.yml"
+expect_fail "쓰기 권한을 쓰는 워크플로가 PR을 합쳐 본 커밋을 받음" "${config[@]}"
+
+fresh; printf 'name: x\non:\n  workflow_run:\n    workflows: [branch-push]\n    types: [requested]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n' > "$work/case/.github/workflows/bad.yml"
+expect_fail "정해 두지 않은 파일의 workflow_run" "${config[@]}"
+
+fresh; sed -i.bak 's/^name: branch-push$/name: renamed/' "$work/case/.github/workflows/branch-push.yml"; rm -f "$work/case/.github/workflows/branch-push.yml.bak"
+expect_fail "workflow_run이 가리키는 워크플로의 이름이 바뀜" "${config[@]}"
 
 fresh; printf 'name: x\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n   - run: echo hi\n' > "$work/case/.github/workflows/bad.yml"
 expect_fail "깨진 YAML" "${config[@]}"
