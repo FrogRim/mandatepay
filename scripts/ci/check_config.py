@@ -40,7 +40,7 @@ REQUIRED_FILES = [
 # 실행이 시작도 못 하고 실패로 끝난다. 막히기 전에도 남이 보낸 PR의 코드가 저장소 비밀값을 볼 수 있는 길이었다.
 BANNED_TRIGGERS = ("pull_request_target",)
 # workflow_run은 main의 워크플로로 돌고 저장소 비밀값을 볼 수 있다. 아래 파일에서만 쓴다.
-WORKFLOW_RUN_ALLOWED = {".github/workflows/conflict-alert.yml"}
+WORKFLOW_RUN_ALLOWED = {".github/workflows/conflict-alert.yml", ".github/workflows/review-gate.yml"}
 # 비밀값이나 쓰기 권한을 쥐고 도는 파일과, 그 파일에 들어가면 안 되는 말. PR이나 브랜치의 코드를 받아 돌리면
 # 그 코드가 비밀값과 권한을 쓴다. 그래서 그 코드를 가리키는 말을 담지 않고, 남이 만든 액션도 쓰지 않는다.
 PR_CODE_WORDS = (
@@ -48,6 +48,7 @@ PR_CODE_WORDS = (
     "merge_commit_sha", "head.repo",
 )
 GUARDED = {
+    ".github/workflows/review-gate.yml": PR_CODE_WORDS + ("GITHUB_SHA", "github.sha"),
     ".github/workflows/conflict-alert.yml": PR_CODE_WORDS,
     # 이 파일은 pull_request로 돈다. 거기서 GITHUB_SHA는 PR을 합쳐 본 커밋이라 그것도 PR의 코드다.
     ".github/workflows/auto-merge.yml": PR_CODE_WORDS + ("GITHUB_SHA", "github.sha"),
