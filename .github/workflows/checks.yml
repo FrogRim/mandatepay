@@ -13,9 +13,14 @@
 # 이 검사를 통과해야 병합되게 할지는 팀이 정한다 (docs/owner-setup.md 4절의 STATUS_CHECKS).
 
 name: 기본 검사
+run-name: >-
+  ${{ github.event_name == 'pull_request' &&
+      format('기본 검사 PR #{0} base {1}', github.event.number, github.event.pull_request.base.sha) ||
+      format('기본 검사 {0}', github.event_name) }}
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize, edited]
   push:
     branches: [main]
   workflow_dispatch:

@@ -24,3 +24,29 @@ def summarize(sessions):
         groups.setdefault(slot, []).append(usage)
     return {"total": totals([v for _, v in sessions.values()]),
             "by_slot": {k: totals(v) for k, v in groups.items()}}
+
+
+def accounting(events, legacy_key, receipt_key):
+    """실행 번호마다 첫 측정만 합산한다. 판정 유효성이나 현재 규칙 버전에 의존하지 않는다."""
+    starts, measurements, seen = {}, {}, set()
+    for comment, row in events:
+        if not row or comment["updated_at"] != comment["created_at"]:
+            continue
+        cid = comment["id"]
+        if row["event"] == "start" and row["key"] not in seen:
+            if not row.get("legacy") and row["key"] != receipt_key(row):
+                continue
+            seen.add(row["key"])
+            starts[cid] = row
+        elif row["event"] == "result":
+            receipt = starts.get(row["start"])
+            if not receipt or any(row.get(k) != receipt.get(k) for k in
+                                  ("slot", "head", "base", "requirements")):
+                continue
+            if receipt.get("legacy"):
+                if not row["legacy"] or receipt["key"] != legacy_key(row):
+                    continue
+            elif receipt["version"] != row["version"]:
+                continue
+            measurements.setdefault(row["start"], row["usage"])
+    return {cid: (row["slot"], measurements.get(cid, {})) for cid, row in starts.items()}
