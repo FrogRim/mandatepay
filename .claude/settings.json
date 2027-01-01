@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git config --local --get remote.origin.url \"^(https://github[.]com/|git@github[.]com:|ssh://git@github[.]com/)FrogRim/mandatepay([.]git)?/?$\" >/dev/null && git --no-replace-objects show refs/remotes/origin/main:scripts/automation/onboard.py | python3 -I -B -X utf8 - --ai \"Claude Code\" --hook",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

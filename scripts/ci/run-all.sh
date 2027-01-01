@@ -50,6 +50,7 @@ run "셸 스크립트" bash "$here/check_shell.sh"
 run "검사가 실제로 잡는지" bash "$here/selftest.sh"
 run "자동화 스크립트 시험" "$PYTHON" "$here/test_automation.py"
 
+run "AI 시작 진단 시험" "$PYTHON" "$here/test_onboard.py"
 run "독립 리뷰 집계 시험" "$PYTHON" "$here/test_review_pipeline.py"
 
 failed=0
