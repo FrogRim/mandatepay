@@ -4,6 +4,8 @@ on:
   workflow_run:
     workflows: [기본 검사]
     types: [requested, completed]
+  issues:
+    types: [edited, labeled, unlabeled]
   issue_comment:
     types: [created, edited, deleted]
   workflow_dispatch:
@@ -12,17 +14,20 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: review-${{ github.event.issue.number || github.event.workflow_run.head_branch || 'main' }}
-  cancel-in-progress: false
-
 jobs:
   review:
     if: >-
       github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request') &&
+      (github.event_name != 'issues' || github.event.action == 'edited' || github.event.label.name == 'blocked') &&
       (github.event_name != 'issue_comment' ||
        (github.event.issue.pull_request && github.event.issue.state == 'open' &&
+        (github.event.action != 'created' || !startsWith(github.event.comment.body, '<!-- mp-review-v2 ') ||
+         endsWith(github.event.comment.body, '실행 종료 확인')) &&
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
+    concurrency:
+      group: review-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch || 'main' }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

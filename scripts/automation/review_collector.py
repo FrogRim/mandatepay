@@ -10,7 +10,9 @@ from usage_metrics import valid_usage
 FIRST = ("first-1", "first-2")
 ROLES = ("A", "B", "C")
 SLOTS = FIRST + ROLES
-PREFIX = "<!-- mp-review-v1 "
+LEGACY = "<!-- mp-review-v1 "
+PREFIX = "<!-- mp-review-v2 "
+EVENTS = {"start": "검토 시작", "heartbeat": "검토 진행", "stopped": "실행 종료 확인"}
 VERDICTS = ("승인", "반려", "검토 불가")
 PROOF = ("반례", "증거", "검색", "미확인")
 
@@ -39,19 +41,35 @@ def validate(policy):
         names.add((login, name.casefold()))
 
 
-def job_key(repo, pr, policy, slot):
-    # 공개 식별자다. 인증은 댓글의 실제 작성 계정과 시작 기록으로 확인한다.
-    fields = [repo, pr["number"], pr["base"]["sha"], pr["head"]["sha"], policy, slot]
-    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def receipt_key(repo, number, row):
+    return digest([repo, number, row["base"], row["head"], row["rules"], row["version"],
+                   row["slot"], row["requirements"], row["retry_of"]])
+
+
+def receipt(repo, pr, policy, slot, retry_of=None):
+    row = {"event": "start", "slot": slot, "retry_of": retry_of,
+           "version": policy["version"], "requirements": pr["requirements"], "rules": digest(policy),
+           "head": pr["head"]["sha"], "base": pr["base"]["sha"]}
+    return dict(row, key=receipt_key(repo, pr["number"], row))
 
 
 def marker(data):
     return PREFIX + json.dumps(data, ensure_ascii=False, sort_keys=True) + " -->"
 
 
-def start_body(repo, pr, policy, slot):
-    return marker({"slot": slot, "key": job_key(repo, pr, policy, slot),
-                   "head": pr["head"]["sha"], "base": pr["base"]["sha"]}) + "\n검토 시작"
+def start_body(repo, pr, policy, slot, retry_of=None):
+    return marker(receipt(repo, pr, policy, slot, retry_of)) + "\n" + EVENTS["start"]
+
+
+def event_body(slot, event, start, seen=None):
+    data = {"event": event, "slot": slot, "start": start}
+    if event == "stopped":
+        data["seen"] = start if seen is None else seen
+    return marker(data) + "\n" + EVENTS[event]
 
 
 def review_body(pr, policy, slot, start, result):
@@ -75,53 +93,106 @@ def review_body(pr, policy, slot, start, result):
     proof = result["proof"]
     if any(not isinstance(proof[k], str) or not proof[k].strip() for k in PROOF):
         raise ValueError("검토 증거가 비었다")
+    texts = [proof[k].replace("\r\n", "\n").replace("\r", "\n").strip() for k in PROOF]
     head = pr["head"]["sha"]
     header = f"[AI 리뷰: {bot['name']}] 담당: @{owner(policy, slot)} | 검토 커밋: {head[:7]} | 판정: {verdict}"
-    meta = marker({"start": start, "head": head, "base": pr["base"]["sha"],
+    meta = marker({"requirements": pr.get("requirements"), "sizes": list(map(len, texts)),
+                   "start": start, "head": head, "base": pr["base"]["sha"],
                    "version": policy["version"], "slot": slot, "usage": usage,
                    "ids": [f["id"] for f in findings]})
-    lines = [header, meta] + [f"**{k}** {proof[k].strip()}" for k in PROOF]
+    lines = [header, meta] + [f"**{k}** {text}" for k, text in zip(PROOF, texts)]
     if findings:
         lines.append(json.dumps(findings, ensure_ascii=False, indent=2))
         lines[-1] = "```json\n" + lines[-1] + "\n```"
     return "\n\n".join(lines)
 
 
+def positive(value):
+    return type(value) is int and value > 0
+
+
+def read_proof(text, sizes):
+    # 각 증거에 코드 블록과 다른 소제목이 들어갈 수 있다. 정해 둔 길이만 읽는다.
+    if not isinstance(sizes, list) or len(sizes) != len(PROOF):
+        raise ValueError("증거 길이 오류")
+    proof = {}
+    for key, size in zip(PROOF, sizes):
+        tag = f"**{key}** "
+        if not positive(size) or not text.startswith(tag):
+            raise ValueError("증거 형식 오류")
+        proof[key] = text[len(tag):len(tag) + size]
+        text = text[len(tag) + size:]
+        if key != PROOF[-1]:
+            if not text.startswith("\n\n"):
+                raise ValueError("증거 구분 오류")
+            text = text[2:]
+    return proof, text
+
+
 def parse(comment, policy):
-    """옛 양식은 색인에만 남긴다. 새 양식은 실제 작성자와 등록 계정이 같아야 한다."""
-    body = (comment.get("body") or "").replace("\r\n", "\n")
+    """내용, 작성 계정, 양식을 확인한다. 현재 작업과의 일치는 집계할 때 확인한다."""
+    body = (comment.get("body") or "").replace("\r\n", "\n").rstrip("\n")
     header = HEADER.fullmatch(body.partition("\n")[0])
     blocks = body.split("\n\n", 2) if header else [body.partition("\n")[0]]
     line = blocks[1] if header and len(blocks) == 3 else blocks[0]
-    if not line.startswith(PREFIX) or not line.endswith(" -->"):
+    prefix = LEGACY if line.startswith(LEGACY) else PREFIX
+    if not line.startswith(prefix) or not line.endswith(" -->"):
         return None
     try:
-        data = json.loads(line[len(PREFIX):-4])
+        data = json.loads(line[len(prefix):-4])
         slot = data["slot"]
-        bot = policy["reviewers"].get(slot)
-        if not bot or comment["user"]["login"].lower() != bot["login"].lower():
+        if slot not in SLOTS or comment["user"]["login"].lower() != owner(policy, slot).lower():
+            return None
+        legacy = prefix == LEGACY
+        if not legacy and line != marker(data):
+            return None
+        if not header and data.get("event") in ("heartbeat", "stopped"):
+            if (not legacy and positive(data["start"]) and positive(data.get("seen", data["start"]))
+                    and body == event_body(slot, data["event"], data["start"], data.get("seen"))):
+                return data
+            return None
+        if not all(re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", data[x]) for x in ("base", "head")):
+            return None
+        if not legacy and (not positive(data["version"]) or
+                           not re.fullmatch("[a-f0-9]{64}", data["requirements"])):
             return None
         if not header:
-            return data if set(data) == {"key", "head", "base", "slot"} else None
-        if (header[1] != bot["name"] or header[2] != owner(policy, slot)
-                or type(data["start"]) is not int or header[3] != data["head"][:7]
+            if not re.fullmatch("[a-f0-9]{64}", data["key"]):
+                return None
+            if legacy:
+                if set(data) == {"key", "head", "base", "slot"} and body == line + "\n검토 시작":
+                    return dict(data, event="start", legacy=True)
+                return None
+            if (set(data) == {"event", "slot", "retry_of", "key", "head", "base", "requirements", "version", "rules"}
+                    and re.fullmatch("[a-f0-9]{64}", data["rules"])
+                    and data["event"] == "start" and body == line + "\n" + EVENTS["start"]
+                    and (data["retry_of"] is None or positive(data["retry_of"]))):
+                return data
+            return None
+        if (not positive(data["start"]) or not positive(data["version"])
+                or header[2] != owner(policy, slot) or header[3] != data["head"][:7]
                 or not valid_usage(data["usage"])):
             return None
-        evidence, _, raw = blocks[2].partition("\n\n```json\n")
-        ids = data["ids"]
-        if not isinstance(ids, list) or any(not isinstance(i, str) or not re.fullmatch(
-                r"[A-Za-z0-9_-]{1,48}", i) for i in ids) or len(set(ids)) != len(ids):
-            return None
-        if any(not re.search(r"^\*\*" + k + r"\*\* [^\s]", evidence, re.M) for k in PROOF):
-            return None
-        findings = json.loads(raw[:-4]) if raw.endswith("\n```") else []
-        if (header[4] == "반려" and not ids) or ids != [f["id"] for f in findings]:
-            return None
-        if any(not all(isinstance(f[k], str) and f[k].strip() for k in
-                       ("id", "location", "expected", "actual")) for f in findings):
-            return None
-        return {"slot": slot, "start": data["start"], "verdict": header[4],
-                "usage": data["usage"], "ids": ids, "head": data["head"],
-                "base": data["base"], "version": data["version"]}
+        if legacy:
+            # v1은 사용량 대조 전용이다. 승인 근거로 사용하지 않는다.
+            if set(data) != {"slot", "start", "version", "head", "base", "usage", "ids"}:
+                return None
+            if any(not re.search(r"^\*\*" + k + r"\*\* \S", blocks[2], re.M) for k in PROOF):
+                return None
+        else:
+            proof, tail = read_proof(blocks[2], data["sizes"])
+            findings = []
+            if tail:
+                if not tail.startswith("\n\n```json\n") or not tail.endswith("\n```"):
+                    return None
+                findings = json.loads(tail[len("\n\n```json\n"):-4])
+            # 다시 직렬화해 헤더, 구조, 결함 번호와 증거가 모두 일치하는지 확인한다.
+            result = dict(verdict=header[4], usage=data["usage"], proof=proof, findings=findings)
+            pr = {"head": {"sha": data["head"]}, "base": {"sha": data["base"]},
+                  "requirements": data["requirements"]}
+            source = dict(policy, version=data["version"], reviewers={slot: {"name": header[1]}})
+            if body != review_body(pr, source, slot, data["start"], result):
+                return None
+        return dict(data, event="result", verdict=header[4], name=header[1], legacy=legacy)
     except (ValueError, TypeError, KeyError, IndexError, RecursionError):
         return None
