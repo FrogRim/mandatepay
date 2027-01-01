@@ -1,0 +1,42 @@
+# 기본 브랜치만 실행한다. PR 파일과 댓글 본문은 데이터로만 읽는다.
+name: 독립 리뷰 집계
+on:
+  workflow_run:
+    workflows: [기본 검사]
+    types: [requested, completed]
+  issue_comment:
+    types: [created, edited, deleted]
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: review-${{ github.event.issue.number || github.event.workflow_run.head_branch || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issue_comment' ||
+       (github.event.issue.pull_request && github.event.issue.state == 'open' &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: write
+    steps:
+      - name: 기본 브랜치 받기
+        run: |
+          set -euo pipefail
+          git clone -q --no-checkout --depth=1 --single-branch --branch main "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git checkout -q --detach origin/main
+      - name: 판정 집계와 1차 라벨 동기화
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/automation/review_dispatch.py --actions
